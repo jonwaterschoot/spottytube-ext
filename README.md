@@ -224,6 +224,11 @@ Neither setting makes a panel appear on a page without a playable video.
   the player's current position as the in-point, the second click stores the
   out-point (and stops there), a third click starts a new pair.
 - **Hold the same button** (~0.5 s) to reset both indexes.
+- Two half-height quick toggles sit to the right of the set button, which
+  takes 75% of the row: **BPM** flips `slice_to_beat` (orange is off, green is
+  on) and **VOX** flips the speech band (the same four keys the panel's
+  **Isolate audio speech** tick uses). Each click saves its setting through
+  the bridge and applies to the next send.
 - If you click behind the in-point, the in-point moves rather than producing an
   impossible range.
 - Once the in-point is picked, an **AUTO-END IN** countdown runs 42 s of wall
@@ -606,7 +611,9 @@ always made, apart from that edge taper.
 
 The **Isolate audio speech** tick in the panel is a shortcut, not a setting of
 its own and never saved as one: it sets the high-pass to 200 Hz and the low-pass
-to 3 kHz, the band a voice lives in.
+to 3 kHz, the band a voice lives in. The **VOX** quick toggle beside the set
+button shows the same state and posts the same four settings; **BPM** there is
+a one-click `slice_to_beat`.
 
 - `dc_shift` (`off`) — measures the cut's DC offset and shifts it out before
   the re-time. An offset eats headroom and shows up as a click at the
@@ -768,7 +775,7 @@ Bound to 127.0.0.1 only. Cross-origin reads are allowed only from
     python3 -m unittest discover -s tests -t . -v       # 565 python tests
     node --test tests/test_selection.mjs \
                 tests/test_speed.mjs \
-                tests/test_widget_wiring.mjs            # 135 widget tests
+                tests/test_widget_wiring.mjs            # 138 widget tests
 
 `-t .` matters: without it the modules import top-level and `tests/__init__.py`
 never runs, so the suite reads your real settings file instead of the pinned

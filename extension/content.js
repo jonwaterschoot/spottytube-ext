@@ -284,6 +284,10 @@
       .countdown.danger .cdlabel { color: #ff5252; }
       .countdown.danger output { color: #ff5252; }
       .countdown.danger.blink-off .cdlabel, .countdown.danger.blink-off output { visibility: hidden; }
+      .setrow {
+        display: grid; grid-template-columns: 75% minmax(0, 1fr);
+        gap: 4px; align-items: stretch;
+      }
       .set {
         all: unset; display: block; box-sizing: border-box; width: 100%; text-align: center;
         padding: 11px 8px; border-radius: 8px; cursor: pointer;
@@ -293,6 +297,18 @@
       .set:hover { filter: brightness(1.08); }
       .set.armed { background: #3ecf8e; }
       .set.holding { background: #e5484d; color: #fff; }
+      /* Two quick toggles beside the set button, each half its height: orange
+         when off, green when on, the same green the armed set button uses. */
+      .quicks { display: grid; grid-template-rows: 1fr 1fr; gap: 3px; min-width: 0; }
+      .quick {
+        all: unset; box-sizing: border-box; display: grid; place-items: center;
+        cursor: pointer; border-radius: 6px; background: #f08c2e; color: #16181d;
+        font-weight: 700; font-size: 10px; letter-spacing: .04em; line-height: 1;
+        padding: 0 2px; min-height: 0; transition: filter .1s, background .1s;
+      }
+      .quick:hover { filter: brightness(1.08); }
+      .quick.on { background: #3ecf8e; }
+      .quick:disabled { opacity: .45; cursor: default; }
       .hint { font-size: 10.5px; color: #7d8494; text-align: center; margin-top: -3px; }
       .speedrow {
         display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center;
@@ -457,7 +473,13 @@
           <div class="cell len"><label for="spottytube-out-len">LEN</label><output id="spottytube-out-len">&#8211;&#8211;</output></div>
         </div>
         <div class="countdown" hidden><span class="cdlabel">AUTO-END IN</span><output>42s</output></div>
-        <button class="set">SET START</button>
+        <div class="setrow">
+          <button class="set">SET START</button>
+          <div class="quicks">
+            <button class="quick qbpm" aria-pressed="false" title="BPM sync: slice the sample to its detected beat">BPM</button>
+            <button class="quick qvox" aria-pressed="false" title="VOX: isolate the speech band (200 Hz to 3 kHz)">VOX</button>
+          </div>
+        </div>
         <div class="hint">click: start, then end &middot; hold: reset</div>
         <div class="speedrow">
           <input class="speed" type="range" min="0.25" max="2" step="0.05" value="1"
@@ -506,6 +528,8 @@
     len: root.querySelector(".len"),
     countdown: root.querySelector(".countdown"),
     set: root.querySelector(".set"),
+    qbpm: root.querySelector(".qbpm"),
+    qvox: root.querySelector(".qvox"),
     send: root.querySelector(".send"),
     speed: root.querySelector(".speed"),
     rate: root.querySelector(".rate"),
@@ -571,6 +595,15 @@
 
     el.set.textContent = s.complete ? "NEW SELECTION" : (s.start === null ? "SET START" : "SET END");
     el.set.classList.toggle("armed", s.start !== null && !s.complete);
+
+    const bpmOn = quickOnValues(settingsState.values, "slice_to_beat");
+    const voxOn = quickOnValues(settingsState.values, "speech");
+    el.qbpm.classList.toggle("on", bpmOn);
+    el.qbpm.setAttribute("aria-pressed", String(bpmOn));
+    el.qbpm.title = `BPM sync (slice the sample to its detected beat): ${bpmOn ? "on" : "off"}`;
+    el.qvox.classList.toggle("on", voxOn);
+    el.qvox.setAttribute("aria-pressed", String(voxOn));
+    el.qvox.title = `VOX (isolate the speech band 200 Hz to 3 kHz): ${voxOn ? "on" : "off"}`;
 
     el.speed.value = String(sp.speed);
     el.speed.disabled = sp.snap;
@@ -1039,6 +1072,75 @@
     pick();
   }
 
+  // The quick toggles mirror two real settings so they stay honest without
+  // opening the panel: slice_to_beat (BPM) and the speech preset over its four
+  // band keys (VOX). They are a view over the stored values, never settings of
+  // their own; the patch they post is partial and the bridge merges it.
+  function quickOnValues(values, key) {
+    if (!values) return false;
+    if (key === "slice_to_beat") return Boolean(values.slice_to_beat);
+    if (key === "speech") {
+      return values.highpass === true
+        && Number(values.highpass_hz) === SPEECH_BAND.highpass_hz
+        && values.lowpass === true
+        && Number(values.lowpass_hz) === SPEECH_BAND.lowpass_hz;
+    }
+    return false;
+  }
+
+  function quickPatch(values, key) {
+    if (!values) return null;
+    const has = (name) => Object.prototype.hasOwnProperty.call(values, name);
+    if (key === "slice_to_beat") {
+      return has("slice_to_beat") ? { slice_to_beat: !values.slice_to_beat } : null;
+    }
+    if (key === "speech") {
+      if (!SPEECH_KEYS.every(has)) return null;
+      if (quickOnValues(values, key)) return { highpass: false, lowpass: false };
+      return {
+        highpass: true, highpass_hz: SPEECH_BAND.highpass_hz,
+        lowpass: true, lowpass_hz: SPEECH_BAND.lowpass_hz
+      };
+    }
+    return null;
+  }
+
+  let quickBusy = false;
+
+  async function toggleQuick(key) {
+    if (quickBusy) return;
+    quickBusy = true;
+    if (!settingsState.values) await syncSettings();
+    const before = settingsState.values;
+    const patch = quickPatch(before, key);
+    if (!patch) {
+      quickBusy = false;
+      setStatus(before ? "this bridge does not offer that setting"
+        : "settings unavailable - is the bridge running?", "err");
+      render();
+      return;
+    }
+    settingsState.values = Object.assign({}, before, patch);
+    render();
+    const reply = await ask({ type: "settingsSave", payload: patch });
+    quickBusy = false;
+    if (!reply.ok) {
+      settingsState.values = before;
+      render();
+      if (reply.offline) showOffline(reply.error);
+      else setStatus(reply.error || "bridge rejected the setting", "err");
+      return;
+    }
+    settingsState.values = reply.settings || settingsState.values;
+    cacheSettings(settingsState.values);
+    applySettings(settingsState.values);
+    render();
+    const card = reply.card_config || {};
+    if (!ui.busy && (card.error || card.warning)) {
+      setStatus(card.error || card.warning, "warn");
+    }
+  }
+
   // The "Isolate audio speech" checkbox is a shortcut over the four band
   // settings, not a setting of its own: it is never registered in
   // settingsState.inputs, so collectValues() cannot post it and the bridge
@@ -1279,6 +1381,18 @@
     render();
     persist();
     setStatus(on ? `speed follows the player at ${rate.state().label}` : "", "");
+  });
+
+  // The two quick toggles beside the set button are shortcuts over real
+  // settings: a partial patch the bridge validates and merges, the same values
+  // the settings panel would send. They never post a key of their own.
+  el.qbpm.addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleQuick("slice_to_beat");
+  });
+  el.qvox.addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleQuick("speech");
   });
 
   // No event fires on a speed change everywhere, so it is polled. Cheap: one

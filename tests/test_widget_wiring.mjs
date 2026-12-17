@@ -607,6 +607,134 @@ test("the speech shortcut sets the band, never posts itself", () => {
   assert.match(src, /boxes\[key\]\.addEventListener\("change", sync\)/);
 });
 
+// --- quick toggles beside the set button -----------------------------------
+
+// Pull the two quick-toggle helpers out of content.js with the same speech
+// constants the widget uses, so the tests run the shipped bodies.
+function quickFns() {
+  const src = extract("quickOnValues") + "\n" + extract("quickPatch");
+  return new Function("SPEECH_BAND", "SPEECH_KEYS",
+    src + "\nreturn { quickOnValues, quickPatch };")(
+    { highpass_hz: 200, lowpass_hz: 3000 },
+    ["highpass", "highpass_hz", "lowpass", "lowpass_hz"]);
+}
+
+test("the set button shares its row with two stacked quick toggles", () => {
+  assert.match(content, /<div class="setrow">/);
+  assert.match(content, /<button class="quick qbpm"[^>]*>BPM<\/button>/);
+  assert.match(content, /<button class="quick qvox"[^>]*>VOX<\/button>/);
+  const start = content.indexOf(".setrow {");
+  assert.ok(start !== -1, "the setrow styles must exist");
+  const css = content.slice(start, content.indexOf(".hint {", start));
+  // The set button takes 75% and the column of toggles the rest.
+  assert.match(css, /grid-template-columns: 75% minmax\(0, 1fr\)/);
+  assert.match(css, /\.quicks \{[^}]*grid-template-rows: 1fr 1fr/);
+  // Orange while off, the armed set button's green while on.
+  assert.match(css, /\.quick \{[^}]*background: #f08c2e/);
+  assert.match(css, /\.quick\.on \{ background: #3ecf8e; \}/);
+  // Both clicks wired, and render paints the on state from the values.
+  assert.match(content, /el\.qbpm\.addEventListener\("click"/);
+  assert.match(content, /el\.qvox\.addEventListener\("click"/);
+  assert.match(extract("render"), /el\.qbpm\.classList\.toggle\("on", bpmOn\)/);
+  assert.match(extract("render"), /el\.qvox\.classList\.toggle\("on", voxOn\)/);
+});
+
+test("a quick toggle patches the real settings, never a key of its own", () => {
+  const { quickOnValues, quickPatch } = quickFns();
+  const base = { slice_to_beat: true, highpass: false, highpass_hz: 80,
+    lowpass: false, lowpass_hz: 16000 };
+  assert.equal(quickOnValues(base, "slice_to_beat"), true);
+  assert.equal(quickOnValues(base, "speech"), false);
+  assert.deepEqual(quickPatch(base, "slice_to_beat"), { slice_to_beat: false });
+  const vox = quickPatch(base, "speech");
+  assert.deepEqual(vox, { highpass: true, highpass_hz: 200,
+    lowpass: true, lowpass_hz: 3000 });
+  assert.ok(!("isolate_speech" in vox));
+  // Once on, VOX reads on and the next click clears only the two filters,
+  // the same way the panel's speech checkbox does.
+  const on = { ...base, ...vox };
+  assert.equal(quickOnValues(on, "speech"), true);
+  assert.deepEqual(quickPatch(on, "speech"), { highpass: false, lowpass: false });
+  // Filters on a different band, or half the band, are not VOX.
+  assert.equal(quickOnValues({ ...on, lowpass_hz: 12000 }, "speech"), false);
+  assert.equal(quickOnValues({ ...on, highpass: false }, "speech"), false);
+  // An older bridge missing the keys gets no patch and no crash; the click
+  // turns into a message instead of a forced write.
+  assert.equal(quickPatch({ slice_to_beat: true }, "speech"), null);
+  assert.equal(quickPatch({}, "slice_to_beat"), null);
+  assert.equal(quickPatch(null, "slice_to_beat"), null);
+  assert.equal(quickPatch(base, "bogus"), null);
+});
+
+test("a quick toggle saves its patch and reverts when the bridge refuses", async () => {
+  const { quickOnValues, quickPatch } = quickFns();
+  const src = "let quickBusy = false;\nasync " + extract("toggleQuick")
+    + "\nreturn toggleQuick;";
+  const base = { slice_to_beat: false, highpass: false, highpass_hz: 80,
+    lowpass: false, lowpass_hz: 16000 };
+  const make = (reply) => {
+    const posts = [];
+    const cached = [];
+    const applied = [];
+    const statuses = [];
+    const settingsState = { values: { ...base } };
+    const toggleQuick = new Function(
+      "settingsState", "ui", "quickPatch", "quickOnValues", "syncSettings",
+      "cacheSettings", "applySettings", "render", "setStatus", "ask",
+      "showOffline", src)(
+      settingsState, { busy: false }, quickPatch, quickOnValues,
+      async () => ({ ok: true }),
+      (cfg) => cached.push(cfg),
+      (cfg) => applied.push(cfg),
+      () => {},
+      (text, kind) => statuses.push({ text, kind }),
+      async (message) => { posts.push(message); return reply(message); },
+      (text) => statuses.push({ text, kind: "offline" }));
+    return { toggleQuick, settingsState, posts, cached, applied, statuses };
+  };
+
+  // Success: one partial settingsSave, the full settings come back merged and
+  // are cached, applied and re-rendered. No pseudo-key leaves the widget.
+  const ok = make((message) => ({ ok: true,
+    settings: { ...base, ...message.payload } }));
+  await ok.toggleQuick("speech");
+  assert.equal(ok.posts.length, 1);
+  assert.equal(ok.posts[0].type, "settingsSave");
+  assert.deepEqual(ok.posts[0].payload,
+    { highpass: true, highpass_hz: 200, lowpass: true, lowpass_hz: 3000 });
+  assert.equal(ok.settingsState.values.highpass, true);
+  assert.equal(ok.cached.length, 1);
+  assert.equal(ok.applied.length, 1);
+  assert.equal(ok.statuses.length, 0);
+
+  await ok.toggleQuick("slice_to_beat");
+  assert.deepEqual(ok.posts[1].payload, { slice_to_beat: true });
+  assert.equal(ok.settingsState.values.slice_to_beat, true);
+
+  // Refusal: the optimistic flip is rolled back and the error is shown.
+  const bad = make(() => ({ ok: false, error: "unknown setting 'highpass'" }));
+  await bad.toggleQuick("speech");
+  assert.equal(bad.settingsState.values.highpass, false);
+  assert.equal(bad.settingsState.values.lowpass, false);
+  assert.equal(bad.cached.length, 0);
+  assert.equal(bad.applied.length, 0);
+  assert.equal(bad.statuses.at(-1).kind, "err");
+  assert.match(bad.statuses.at(-1).text, /unknown setting/);
+
+  // Bridge down: the offline path, not a generic error.
+  const off = make(() => ({ ok: false, offline: true, error: "bridge offline" }));
+  await off.toggleQuick("slice_to_beat");
+  assert.equal(off.settingsState.values.slice_to_beat, false);
+  assert.equal(off.statuses.at(-1).kind, "offline");
+
+  // A bridge that does not carry the key: nothing is posted at all.
+  const old = make(() => ({ ok: true }));
+  old.settingsState.values = { slice_to_beat: true };
+  await old.toggleQuick("speech");
+  assert.equal(old.posts.length, 0);
+  assert.equal(old.statuses.at(-1).kind, "err");
+});
+
 // Save closes the panel on success, exactly like Cancel, and reports the card
 // note on the main status line instead of inside the (now gone) panel. Greps
 // the SHIPPED saveSettings body so dropping the close or the status line fails
