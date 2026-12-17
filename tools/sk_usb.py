@@ -112,6 +112,12 @@ STATUS = {
 
 # Upload retry policy, mirrors the firmware's tolerance for lost replies.
 MAX_UPLOAD_RETRIES = 5
+# Reads are addressed by offset, so a dropped reply can simply be asked again.
+MAX_READ_RETRIES = 5
+# An open whose reply was lost is retried after a close. Probed on firmware
+# 1.4.1: a second open with no close answers status 3 (busy), download_close
+# is OK even with nothing open, and an open right after that close is OK.
+MAX_OPEN_RETRIES = 5
 UPLOAD_DATA_TIMEOUT = 4.0
 REQUEST_TIMEOUT = 5.0
 DEVICE_QUIET = 0.25
@@ -146,6 +152,13 @@ class TransferDropped(DeviceError):
     it for a while, and the tty node leaves with it. The next write then lands
     on a device that is no longer there; from the host that is ``errno.EIO``.
     """
+
+
+def _retriable(error, statuses):
+    """A lost reply, or one of ``statuses``, may be asked again."""
+    if isinstance(error, TransferTimeout):
+        return True
+    return isinstance(error, DeviceError) and error.status in statuses
 
 
 # What a vanished tty looks like when you write to it anyway.
@@ -692,22 +705,59 @@ class SkLink:
                 time.sleep(DEVICE_QUIET)
                 self.buffer = b""
 
+    def _read_chunk(self, offset, wanted):
+        """One read, asked again when the deck's reply was dropped.
+
+        A read carries its own offset, so re-asking for the same bytes is
+        safe. The deck drops a reply now and then on this link (the upload
+        path retries them too), and without a retry here a single lost reply
+        during the post-write read-back fails a job whose write committed.
+        """
+        args = struct.pack("<II", offset, wanted)
+        for attempt in range(1, MAX_READ_RETRIES + 1):
+            try:
+                return self.request(CMD["download_read"], args,
+                                    timeout=self.timeout)
+            except (DeviceError, TransferTimeout) as error:
+                if not _retriable(error, (1,)) or attempt == MAX_READ_RETRIES:
+                    raise
+                time.sleep(DEVICE_QUIET)
+                self.buffer = b""
+
+    def _close_quietly(self):
+        try:
+            self.request(CMD["download_close"])
+        except Exception:
+            pass
+
     def download(self, tape, slot):
         """The slot's bytes, byte-exact (reads are sector aligned)."""
-        opened = self.request(CMD["download_open"], bytes([tape, slot, 0, 0]))
+        args = bytes([tape, slot, 0, 0])
+        opened = None
+        for attempt in range(1, MAX_OPEN_RETRIES + 1):
+            try:
+                opened = self.request(CMD["download_open"], args,
+                                      timeout=self.timeout)
+                break
+            except (DeviceError, TransferTimeout) as error:
+                # Status 3 means an earlier open's handle is still open (a
+                # lost reply left it that way); status 1 is a corrupted frame.
+                if not _retriable(error, (1, 3)) or attempt == MAX_OPEN_RETRIES:
+                    raise
+                self._close_quietly()
+                time.sleep(DEVICE_QUIET)
+                self.buffer = b""
+        assert opened is not None
         size = struct.unpack("<I", opened[4:8])[0]
         out = bytearray()
         try:
             while len(out) < size:
-                wanted = min(self.info.max_chunk if self.info else 4096, size - len(out))
-                args = struct.pack("<II", len(out), wanted)
-                reply = self.request(CMD["download_read"], args, timeout=5)
+                wanted = min(self.info.max_chunk if self.info else 4096,
+                             size - len(out))
+                reply = self._read_chunk(len(out), wanted)
                 out += reply[4:4 + wanted]
         finally:
-            try:
-                self.request(CMD["download_close"])
-            except Exception:
-                pass
+            self._close_quietly()
         return bytes(out)
 
     def remove(self, tape, slot):

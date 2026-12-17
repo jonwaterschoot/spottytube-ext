@@ -758,7 +758,7 @@ Bound to 127.0.0.1 only. Cross-origin reads are allowed only from
 
 ## Tests
 
-    python3 -m unittest discover -s tests -t . -v       # 539 python tests
+    python3 -m unittest discover -s tests -t . -v       # 560 python tests
     node --test tests/test_selection.mjs \
                 tests/test_speed.mjs \
                 tests/test_widget_wiring.mjs            # 135 widget tests
@@ -808,7 +808,7 @@ both suites on Ubuntu and on Windows for every push and pull request.
   file under `tools/rnnoise_models/`, the picker offers the empty default
   first and every voice after it, a blank value stays blank, and a value that
   is not a bundled name is passed through untouched rather than rewritten.
-- `tests/test_bridge.py` — 71 tests, real HTTP against `tests/stub_tool.py`, so
+- `tests/test_bridge.py` — 78 tests, real HTTP against `tests/stub_tool.py`, so
   nothing downloads or touches a card. The card endpoints run against
   folders standing in for drives: setup creates `SK` only on a listed,
   writable card, and `/stop` exits 0 but not while a sample is being made.
@@ -826,7 +826,7 @@ both suites on Ubuntu and on Windows for every push and pull request.
   folder** (`tools/folder_dialog.py`) with fake programs: tkinter on Windows,
   zenity then kdialog then tkinter on Linux, a cancel printing nothing, and
   exit 2 with the reason when there is no dialog to show.
-- `tests/test_settings.py` — 57 tests: every schema field carries hover help
+- `tests/test_settings.py` — 59 tests: every schema field carries hover help
   and its constraints, a missing/corrupt/partial file degrades to defaults per
   key, validation enforces select choices, number ranges and cross-field rules
   (speed envelope, MIDI channels differ, `tool_path` ends in `.py`), saves are
@@ -844,7 +844,7 @@ both suites on Ubuntu and on Windows for every push and pull request.
   scan that walked nothing fails instead of passing forever, plus a tree
   walk that fails on `package.json`, `node_modules/` or a `jsdom` reference
   so the node harness stays plain `node --test`.
-- `tests/test_sample_tool.py` — 168 tests: time parsing, generic source ids,
+- `tests/test_sample_tool.py` — 171 tests: time parsing, generic source ids,
   transport choice, and placement on the tape chain against a real directory
   tree (bump cascades across tapes, append finds the first free slot, only a
   full Y/6 archives to the card root, read-back check, partial tapes), plus
@@ -863,6 +863,16 @@ both suites on Ubuntu and on Windows for every push and pull request.
   one cached file, and a downloader that refuses sections still building the
   sample with the whole-file warning on the result, alone and alongside a beat
   warning.
+- `tests/test_sk_usb.py` — 9 tests: the USB transfer protocol on the host side
+  against a fake serial port that speaks the deck's framed protocol and can
+  drop a reply or answer with an error status. A read whose reply was lost,
+  or came back as a corrupted-frame status, is asked again at the same offset
+  and the download still returns byte-exact data; a read whose replies stay
+  lost raises after the retry budget. An open whose reply was lost, or that
+  came back busy (status 3), is cleared with a close first so a handle the
+  lost reply left open cannot block the retry, and the download then returns
+  the data; a permanently lost open raises after its own budget. Real device
+  errors (SD read error, an empty slot on open) raise at once without a retry.
 - `tests/test_sk_usb_windows.py` — 19 tests: the Windows USB transport with
   no Spotykach plugged in. The switch runs against a fake MIDI session: an ok
   reply closes the MIDI port at once, a port that disappears counts as
