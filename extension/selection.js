@@ -121,13 +121,14 @@
   function createCountdown(totalSeconds) {
     var total = typeof totalSeconds === "number" && isFinite(totalSeconds) && totalSeconds > 0
       ? totalSeconds : MAX_LOOP;
-    var deadline = null; // epoch ms; null while idle
+    var deadline = null; // epoch ms while the clock is running; null otherwise
+    var pausedRemaining = null; // ms left while the player is stopped; null otherwise
 
-    function tick(nowMs) {
-      if (deadline === null || typeof nowMs !== "number" || !isFinite(nowMs)) {
-        return { running: false, remaining: null, expired: false, danger: false, flashOn: false };
-      }
-      var remainingMs = deadline - nowMs;
+    function idle() {
+      return { running: false, remaining: null, expired: false, danger: false, flashOn: false };
+    }
+
+    function stateFor(remainingMs) {
       if (remainingMs <= 0) {
         return { running: true, remaining: 0, expired: true, danger: false, flashOn: false };
       }
@@ -139,10 +140,40 @@
       return { running: true, remaining: remaining, expired: false, danger: danger, flashOn: flashOn };
     }
 
+    function tick(nowMs) {
+      if (typeof nowMs !== "number" || !isFinite(nowMs)) return idle();
+      if (deadline !== null) return stateFor(deadline - nowMs);
+      if (pausedRemaining !== null) {
+        if (pausedRemaining <= 0) return stateFor(0);
+        // Stopped: the readout holds still, so a danger warning stays solid
+        // instead of blinking at a clock that is not moving.
+        var remaining = Math.ceil(pausedRemaining / 1000);
+        var danger = remaining <= DANGER_SECONDS;
+        return { running: true, remaining: remaining, expired: false, danger: danger,
+          flashOn: danger };
+      }
+      return idle();
+    }
+
     return {
-      arm: function (nowMs) { deadline = nowMs + total * 1000; },
-      disarm: function () { deadline = null; },
-      running: function () { return deadline !== null; },
+      arm: function (nowMs) { deadline = nowMs + total * 1000; pausedRemaining = null; },
+      disarm: function () { deadline = null; pausedRemaining = null; },
+      running: function () { return deadline !== null || pausedRemaining !== null; },
+      // Freeze the remaining time while the player is stopped. A second pause
+      // keeps the first frozen remainder; pause after zero stays expired.
+      pause: function (nowMs) {
+        if (deadline === null) return;
+        if (typeof nowMs !== "number" || !isFinite(nowMs)) return;
+        pausedRemaining = deadline - nowMs;
+        deadline = null;
+      },
+      // Continue from the frozen remainder; paused wall time is not charged.
+      resume: function (nowMs) {
+        if (pausedRemaining === null) return;
+        if (typeof nowMs !== "number" || !isFinite(nowMs)) return;
+        deadline = nowMs + pausedRemaining;
+        pausedRemaining = null;
+      },
       tick: tick
     };
   }

@@ -231,9 +231,12 @@ Neither setting makes a panel appear on a page without a playable video.
   the bridge and applies to the next send.
 - If you click behind the in-point, the in-point moves rather than producing an
   impossible range.
-- Once the in-point is picked, an **AUTO-END IN** countdown runs 42 s of wall
-  time; the last 5 s flash red every half second. If it reaches zero with no
-  out-point clicked, the player's position at the elapse becomes the out-point
+- Once the in-point is picked, an **AUTO-END IN** countdown runs 42 s while the
+  player is actually playing; the last 5 s flash red every half second. Pausing
+  or ending the player freezes the countdown on its remaining time (a frozen
+  danger warning holds solid instead of blinking), and resuming continues from
+  where it stopped. If it reaches zero with no out-point clicked, the player's
+  position at the elapse becomes the out-point
   automatically. Because the count is wall time while the deck cap is on
   stored seconds, a slow rate can leave the position a hair over the cap
   (32 s of source at 0.75x stores as 42.7 s); the auto out-point is then
@@ -775,7 +778,7 @@ Bound to 127.0.0.1 only. Cross-origin reads are allowed only from
     python3 -m unittest discover -s tests -t . -v       # 565 python tests
     node --test tests/test_selection.mjs \
                 tests/test_speed.mjs \
-                tests/test_widget_wiring.mjs            # 138 widget tests
+                tests/test_widget_wiring.mjs            # 145 widget tests
 
 `-t .` matters: without it the modules import top-level and `tests/__init__.py`
 never runs, so the suite reads your real settings file instead of the pinned
@@ -946,6 +949,7 @@ both suites on Ubuntu and on Windows for every push and pull request.
   0.25x-2x, the `1.00x` label, stored length, snap on/off, and restoring a
   saved slider. `tests/test_selection.mjs` covers the pair state machine and
   the countdown model (decrement, 5 s danger window, 500 ms flash phase,
+  pause/resume freezing and continuing the remaining time).
   `tests/test_widget_wiring.mjs` guards the contract between `content.js`
   and the files it loads: the page-fact layer (`findVideo` preferring the
   video.js tech, then YouTube's element, then any `<video>`; `sourceUrl`

@@ -256,6 +256,72 @@ test("the countdown ticker checks alive() and is cleared on teardown", () => {
   assert.match(tick, /if \(!alive\(\)\)/);
 });
 
+function runTickCountdown({ playing = true, expired = false, alive = true } = {}) {
+  const calls = { pause: [], resume: [], tick: [], render: [], autoEnd: 0, teardown: 0 };
+  const cd = {
+    running: () => true,
+    pause: (n) => calls.pause.push(n),
+    resume: (n) => calls.resume.push(n),
+    tick: (n) => {
+      calls.tick.push(n);
+      return { running: true, remaining: 1, expired, danger: false, flashOn: false };
+    }
+  };
+  const tick = new Function(
+    "alive", "teardown", "countdown", "playerPlaying", "autoEnd",
+    "renderCountdown", "Date", extract("tickCountdown") + "\nreturn tickCountdown;")(
+    () => alive,
+    () => { calls.teardown++; },
+    cd,
+    () => playing,
+    () => { calls.autoEnd++; },
+    (st) => calls.render.push(st),
+    { now: () => 1234 });
+  tick();
+  return calls;
+}
+
+test("a playing player resumes the countdown and an expired tick auto-ends", () => {
+  assert.match(content, /function playerPlaying\(\)/);
+  const playing = extract("playerPlaying");
+  assert.match(playing, /findVideo\(\)/);
+  assert.match(playing, /!el\.paused/);
+  assert.match(playing, /!el\.ended/);
+  const fn = extract("tickCountdown");
+  assert.match(fn, /playerPlaying\(\)/);
+  assert.match(fn, /countdown\.resume\(now\)/);
+  assert.match(fn, /countdown\.pause\(now\)/);
+
+  const run = runTickCountdown({ playing: true });
+  assert.deepEqual(run.resume, [1234]);
+  assert.deepEqual(run.pause, []);
+  assert.deepEqual(run.tick, [1234]);
+  assert.equal(run.render.length, 1);
+  assert.equal(run.autoEnd, 0);
+
+  const done = runTickCountdown({ playing: true, expired: true });
+  assert.equal(done.autoEnd, 1);
+  assert.equal(done.render.length, 0);
+});
+
+test("a stopped player freezes the countdown and never auto-ends", () => {
+  const paused = runTickCountdown({ playing: false });
+  assert.deepEqual(paused.pause, [1234]);
+  assert.deepEqual(paused.resume, []);
+  assert.deepEqual(paused.tick, [1234]);
+  assert.equal(paused.render.length, 1);
+  assert.equal(paused.autoEnd, 0);
+  // Even a tick that reads expired waits for playback to resume before it
+  // picks the out-point.
+  const edge = runTickCountdown({ playing: false, expired: true });
+  assert.deepEqual(edge.resume, []);
+  assert.equal(edge.autoEnd, 0);
+
+  const dead = runTickCountdown({ playing: true, alive: false });
+  assert.equal(dead.teardown, 1);
+  assert.equal(dead.tick.length, 0);
+});
+
 // --- labels and the bridge restart button ----------------------------------
 
 const background = readFileSync(join(ext, "background.js"), "utf8");

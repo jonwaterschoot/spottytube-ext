@@ -223,6 +223,13 @@
     return el && isFinite(el.currentTime) ? el.currentTime : null;
   }
 
+  // Real playback only: a paused or finished player is a stopped clock. The
+  // countdown freezes while this is false and never picks an out-point then.
+  function playerPlaying() {
+    const el = findVideo();
+    return !!(el && !el.paused && !el.ended);
+  }
+
   function fmt(seconds) {
     const total = Math.max(0, Math.floor(seconds));
     const h = Math.floor(total / 3600);
@@ -703,8 +710,12 @@
   function tickCountdown() {
     if (!alive()) { teardown(); return; }
     if (!countdown.running()) return;
-    const st = countdown.tick(Date.now());
-    if (st.expired) { autoEnd(); return; }
+    const now = Date.now();
+    const playing = playerPlaying();
+    if (playing) countdown.resume(now);
+    else countdown.pause(now);
+    const st = countdown.tick(now);
+    if (st.expired && playing) { autoEnd(); return; }
     renderCountdown(st);
   }
 

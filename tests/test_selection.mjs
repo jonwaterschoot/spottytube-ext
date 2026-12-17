@@ -228,6 +228,76 @@ test("at zero the countdown reports expired, and stays expired until disarmed", 
   assert.equal(cd.tick(50000).expired, true);
 });
 
+test("a paused countdown freezes its remaining time and cannot expire", () => {
+  const cd = createCountdown();
+  cd.arm(0);
+  assert.equal(cd.tick(10000).remaining, 32);
+  cd.pause(10000);
+  // Still armed: the row stays on screen, it just stopped moving.
+  assert.equal(cd.running(), true);
+  assert.equal(cd.tick(10000).remaining, 32);
+  // A minute of paused wall time costs nothing.
+  assert.equal(cd.tick(60000).remaining, 32);
+  assert.equal(cd.tick(60000).expired, false);
+  assert.equal(cd.tick(60000).danger, false);
+});
+
+test("resuming after a pause picks the count up where it stopped", () => {
+  const cd = createCountdown();
+  cd.arm(0);
+  cd.pause(10000);            // 32 s left
+  cd.resume(30000);           // 20 s of paused wall time is ignored
+  assert.equal(cd.tick(30000).remaining, 32);
+  assert.equal(cd.tick(31000).remaining, 31);
+  assert.equal(cd.tick(61999).expired, false);
+  assert.equal(cd.tick(62000).expired, true);   // 30000 + 32000
+});
+
+test("a paused countdown holds a steady danger readout instead of blinking", () => {
+  const cd = createCountdown();
+  cd.arm(0);
+  cd.pause(37000);            // 5 s left: inside the danger window
+  const a = cd.tick(38000);
+  const b = cd.tick(38500);
+  assert.equal(a.remaining, 5);
+  assert.equal(b.remaining, 5);
+  assert.equal(a.danger, true);
+  assert.equal(a.flashOn, true);
+  assert.equal(b.flashOn, true);
+  assert.equal(a.expired, false);
+});
+
+test("pause and resume are no-ops when they do not apply, and disarm clears a pause", () => {
+  const cd = createCountdown();
+  cd.pause(0);
+  assert.equal(cd.running(), false);
+  cd.resume(0);
+  assert.equal(cd.running(), false);
+  cd.arm(0);
+  cd.resume(5000);            // not paused: the deadline is untouched
+  assert.equal(cd.tick(10000).remaining, 32);
+  cd.pause(10000);
+  cd.pause(20000);            // a second pause keeps the first remainder
+  assert.equal(cd.tick(20000).remaining, 32);
+  cd.disarm();
+  assert.equal(cd.running(), false);
+  cd.resume(30000);           // nothing to resume after a disarm
+  assert.equal(cd.running(), false);
+  // Re-arming after a pause starts the full count again.
+  cd.arm(1000);
+  cd.pause(5000);
+  cd.arm(20000);
+  assert.equal(cd.tick(20000).remaining, MAX_LOOP);
+  assert.equal(cd.tick(62000).expired, true);
+});
+
+test("a pause that lands on zero leaves the countdown expired, not refreshed", () => {
+  const cd = createCountdown();
+  cd.arm(0);
+  cd.pause(42000);
+  assert.equal(cd.tick(42000).expired, true);
+});
+
 test("disarm stops the count", () => {
   const cd = createCountdown();
   cd.arm(0);
