@@ -784,9 +784,10 @@ Bound to 127.0.0.1 only. Cross-origin reads are allowed only from
 never runs, so the suite reads your real settings file instead of the pinned
 temp path. Test modules import as `tests.test_x` on purpose.
 
-On Windows the command is `python`, not `python3`, and 31 tests skip
+On Windows the command is `python`, not `python3`, and 33 tests skip
 themselves: the bash installer tests, the `chmod 000` tests (Windows cannot
-lock a folder that way), the pty test and a few Linux-only checks. `.github/workflows/tests.yml` runs
+lock a folder that way), the pty test, the Linux `amidi` transfer-mode path
+and a few Linux-only checks. `.github/workflows/tests.yml` runs
 both suites on Ubuntu and on Windows for every push and pull request.
 
 - `tests/test_audio_chain.py` — 66 tests: the pure `-af` filter builder
@@ -893,7 +894,8 @@ both suites on Ubuntu and on Windows for every push and pull request.
   The MIDI port lookup waits for a port that is not there yet (the deck
   re-enumerates after a transfer session), gives up after the wait, and with
   no wait looks exactly once; entering transfer mode waits for the port rather
-  than failing on the first absent look.
+  than failing on the first absent look (Linux only; the Windows wait is
+  covered in `test_sk_usb_windows.py`).
 - `tests/test_sk_usb_windows.py` — 20 tests: the Windows USB transport with
   no Spotykach plugged in. The switch runs against a fake MIDI session: an ok
   reply closes the MIDI port at once, a port that disappears counts as

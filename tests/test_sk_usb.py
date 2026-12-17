@@ -8,6 +8,7 @@ reply on purpose, which is what the deck does now and then on a real link.
 Run: python3 -m unittest tests.test_sk_usb -v
 """
 
+import os
 import struct
 import sys
 import unittest
@@ -268,6 +269,8 @@ class TestMidiPortReappears(unittest.TestCase):
             self.assertIsNone(sk_usb.find_midi_port())
         self.assertEqual(now_look.call_count, 1)
 
+    @unittest.skipIf(os.name == "nt", "the amidi path is Linux-only; "
+                     "the Windows wait is covered in test_sk_usb_windows")
     def test_enter_transfer_mode_waits_for_the_port_instead_of_failing(self):
         answers = [None, None, "hw:1,0,0"]
         reader = mock.MagicMock()
