@@ -1347,9 +1347,17 @@ test("the manifest lets the popup read the tab URL and ask for host access", () 
     "tabs.query only returns the active tab's URL under activeTab");
   // Open to all sites by decision: no grant to click on a fresh install.
   assert.ok((manifest.host_permissions || []).includes("*://*/*"));
-  // Still declared optional, because permissions.request() throws for a
-  // permission the manifest does not offer as optional.
-  assert.ok((manifest.optional_host_permissions || []).includes("*://*/*"));
+  // No optional entry may duplicate a required one: Chrome drops it with the
+  // manifest warning "redundant with the required permissions", and it adds
+  // nothing -- permissions.request() accepts required host permissions the
+  // user withheld (site access "on click"), which is the only case the popup
+  // grant ever runs.
+  for (const p of manifest.optional_host_permissions || []) {
+    assert.ok(!(manifest.host_permissions || []).includes(p),
+      `optional ${p} duplicates a required permission and gets dropped with a warning`);
+  }
+  assert.ok(!(manifest.optional_host_permissions || []).includes("*://*/*"),
+    "a broad optional entry duplicates host_permissions and makes Brave warn on load");
 });
 
 test("siteOrigin turns a page URL into the pattern a grant needs", () => {
