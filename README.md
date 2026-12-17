@@ -179,6 +179,9 @@ The tool nudges the unit into transfer mode with a SysEx message, opens the
 serial port that appears (`/dev/ttyACM*`, or a COM port on Windows), and
 writes the slot. Transfer mode times out
 on its own within a minute; the tool re-enters it whenever a node is gone.
+Leaving transfer mode makes the deck disconnect and re-enumerate, and its
+MIDI function only binds about a second later, so opening waits up to 5 s for
+the MIDI port to reappear instead of failing in that gap.
 
 ## Using the widget
 
@@ -741,13 +744,17 @@ silence.
                         "deck" ("a"|"b", legacy pass-through)
     GET  /jobs/<id>     {"status":"queued|running|done|error","result":{...},"stderr":"..."}
 
-Jobs run one at a time on purpose: two downloads would fight over the same
-cache and the same tape. A job lives as long as the service.
+Jobs run up to `max_threads` at once: downloads and cuts overlap, and a
+cross-process lock serialises every device write. A job lives as long as the
+service.
 
 The transport is opened after the slice exists, not before the download. A
 Spotykach in transfer mode falls back to its MIDI-only USB identity after a few
 seconds of silence, and the tty node leaves with it, so holding it open across a
-download plus an ffmpeg pass ends in `Input/output error` on the next write. If
+download plus an ffmpeg pass ends in `Input/output error` on the next write.
+A job queued behind another waits for the lock; when the previous job closes,
+the deck disconnects and re-enumerates, so the MIDI port is absent for about a
+second. Opening waits up to 5 s for the port to reappear. If
 the unit drops anyway, the job is retried once as long as nothing has reached
 the tape yet; a drop after a write is reported instead, because the bump down
 the chain is not idempotent.
@@ -758,7 +765,7 @@ Bound to 127.0.0.1 only. Cross-origin reads are allowed only from
 
 ## Tests
 
-    python3 -m unittest discover -s tests -t . -v       # 560 python tests
+    python3 -m unittest discover -s tests -t . -v       # 565 python tests
     node --test tests/test_selection.mjs \
                 tests/test_speed.mjs \
                 tests/test_widget_wiring.mjs            # 135 widget tests
@@ -863,7 +870,7 @@ both suites on Ubuntu and on Windows for every push and pull request.
   one cached file, and a downloader that refuses sections still building the
   sample with the whole-file warning on the result, alone and alongside a beat
   warning.
-- `tests/test_sk_usb.py` — 9 tests: the USB transfer protocol on the host side
+- `tests/test_sk_usb.py` — 13 tests: the USB transfer protocol on the host side
   against a fake serial port that speaks the deck's framed protocol and can
   drop a reply or answer with an error status. A read whose reply was lost,
   or came back as a corrupted-frame status, is asked again at the same offset
@@ -873,11 +880,16 @@ both suites on Ubuntu and on Windows for every push and pull request.
   lost reply left open cannot block the retry, and the download then returns
   the data; a permanently lost open raises after its own budget. Real device
   errors (SD read error, an empty slot on open) raise at once without a retry.
-- `tests/test_sk_usb_windows.py` — 19 tests: the Windows USB transport with
+  The MIDI port lookup waits for a port that is not there yet (the deck
+  re-enumerates after a transfer session), gives up after the wait, and with
+  no wait looks exactly once; entering transfer mode waits for the port rather
+  than failing on the first absent look.
+- `tests/test_sk_usb_windows.py` — 20 tests: the Windows USB transport with
   no Spotykach plugged in. The switch runs against a fake MIDI session: an ok
   reply closes the MIDI port at once, a port that disappears counts as
   switched (the reply is sometimes lost), no answer sends once more and then
-  times out, and a port held by another program says so. The COM port comes
+  times out, a port that is missing for a moment is waited for, and a port
+  held by another program says so. The COM port comes
   from a made-up registry (only ports present now, lowest first), and Windows
   error codes for a device that left map to a dropped transfer. On Windows a
   few read-only calls run against the real registry and winmm.

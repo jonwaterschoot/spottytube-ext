@@ -233,5 +233,56 @@ class TestFraming(unittest.TestCase):
                                   bytes([0, 0, 0, 0]) + b"abc")])
 
 
+class TestMidiPortReappears(unittest.TestCase):
+    """The deck re-enumerates after leaving transfer mode.
+
+    Kernel log during a three-job burst: the disconnect lands at :53.0, the
+    MIDI function binds at :54, so for about a second neither the MIDI port
+    nor the serial port exists. A queued job that took the lock right behind
+    the previous one looked once and failed with "no Spotykach USB MIDI port".
+    """
+
+    def test_find_midi_port_waits_for_a_port_that_reappears(self):
+        answers = [None, None, "hw:1,0,0"]
+        with mock.patch.object(sk_usb, "_find_midi_port_now",
+                               side_effect=lambda: answers.pop(0)), \
+             mock.patch.object(sk_usb.time, "sleep") as sleep:
+            port = sk_usb.find_midi_port(wait=1.0)
+        self.assertEqual(port, "hw:1,0,0")
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_find_midi_port_gives_up_after_the_wait(self):
+        now = [0.0]
+        with mock.patch.object(sk_usb, "_find_midi_port_now",
+                               return_value=None) as now_look, \
+             mock.patch.object(sk_usb.time, "monotonic",
+                               side_effect=lambda: now[0]), \
+             mock.patch.object(sk_usb.time, "sleep") as sleep:
+            sleep.side_effect = lambda seconds: now.__setitem__(0, now[0] + seconds)
+            self.assertIsNone(sk_usb.find_midi_port(wait=0.3))
+        self.assertGreater(now_look.call_count, 1)
+
+    def test_find_midi_port_with_no_wait_looks_exactly_once(self):
+        with mock.patch.object(sk_usb, "_find_midi_port_now",
+                               return_value=None) as now_look:
+            self.assertIsNone(sk_usb.find_midi_port())
+        self.assertEqual(now_look.call_count, 1)
+
+    def test_enter_transfer_mode_waits_for_the_port_instead_of_failing(self):
+        answers = [None, None, "hw:1,0,0"]
+        reader = mock.MagicMock()
+        present = lambda: answers.pop(0) if answers else "hw:1,0,0"
+        with mock.patch.object(sk_usb, "_find_midi_port_now", side_effect=present), \
+             mock.patch.object(sk_usb.shutil, "which", return_value="/usr/bin/amidi"), \
+             mock.patch.object(sk_usb.subprocess, "Popen", return_value=reader), \
+             mock.patch.object(sk_usb.subprocess, "run"), \
+             mock.patch.object(sk_usb, "find_serial_port",
+                               return_value="/dev/ttyACM0"), \
+             mock.patch.object(sk_usb.time, "sleep"):
+            status = sk_usb.enter_transfer_mode()
+        self.assertEqual(status, 0)
+        self.assertEqual(answers, [])
+
+
 if __name__ == "__main__":
     unittest.main()

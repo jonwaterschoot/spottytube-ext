@@ -84,8 +84,24 @@ class TestWindowsSwitch(unittest.TestCase):
         def missing():
             raise LookupError("spotykach")
         with self.assertRaises(sk_usb.DeviceNotFound) as caught:
-            sk_usb.enter_transfer_mode_windows(missing)
+            sk_usb.enter_transfer_mode_windows(missing, port_wait=0.0)
         self.assertIn("rear USB-C", str(caught.exception))
+
+    def test_a_missing_port_is_waited_for(self):
+        session = FakeSession([REPLY_OK])
+        calls = []
+
+        def appears():
+            calls.append(1)
+            if len(calls) < 3:
+                raise LookupError("spotykach")
+            return session
+
+        with mock.patch.object(sk_usb, "find_serial_port", return_value=None), \
+             mock.patch.object(sk_usb.time, "sleep"):
+            self.assertEqual(sk_usb.enter_transfer_mode_windows(appears), 0)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(session.sent, [sk_usb.SYSEX_ENTER])
 
     def test_a_port_held_by_another_program_says_so(self):
         def held():

@@ -59,6 +59,12 @@ UNSUPPORTED = ("USB transfer only works on Linux and Windows for now; put the "
 #: usb-transfer's enterReplyMs: the device may first have to mount its card.
 ENTER_REPLY_WAITS = (2.0, 3.0)
 
+#: How long to wait for the MIDI port after the deck leaves transfer mode.
+#: Observed: the USB device disconnects, then the MIDI function binds about a
+#: second after that (kernel: disconnect at :53, MIDI at :54), so a job
+#: queued behind the previous one starts with no port at all.
+MIDI_WAIT = 5.0
+
 
 def _windows():
     """sk_usb_windows, imported on first use so other systems never load it."""
@@ -235,8 +241,8 @@ def find_serial_port(wait=0.0):
 _AMIDI_LINE = re.compile(r"^(?:IO|I|O)\s+(\S+)\s+(.*)$")
 
 
-def find_midi_port():
-    """The MIDI port of a Spotykach in MIDI mode, or None.
+def _find_midi_port_now():
+    """One look for the MIDI port of a Spotykach in MIDI mode, or None.
 
     Linux: the ALSA rawmidi device (``hw:1,0,0``). Windows: the winmm name.
     """
@@ -263,6 +269,22 @@ def find_midi_port():
     return None
 
 
+def find_midi_port(wait=0.0):
+    """The MIDI port of a Spotykach in MIDI mode, or None.
+
+    ``wait`` seconds allows for the deck re-enumerating after a transfer-mode
+    session: the disconnect lands, the MIDI function binds about a second
+    later, so a job queued behind the previous one can arrive in the gap with
+    neither port present. A missing device still answers fast with no wait.
+    """
+    deadline = time.monotonic() + max(wait, 0.0)
+    while True:
+        port = _find_midi_port_now()
+        if port is not None or time.monotonic() >= deadline:
+            return port
+        time.sleep(0.05)
+
+
 def parse_sysex_reply(data):
     """Status byte from an ``F0 7D 53 4B 02 SS F7`` reply, or None."""
     index = data.find(SYSEX_REPLY_PREFIX)
@@ -287,7 +309,7 @@ def enter_transfer_mode(midi_port=None, timeout=4.0):
     if amidi is None:
         raise DeviceNotFound("alsa-utils is missing (needs amidi)")
 
-    port = midi_port or find_midi_port()
+    port = midi_port or find_midi_port(wait=MIDI_WAIT)
     if not port:
         raise DeviceNotFound(
             "no Spotykach USB MIDI port — connect it through the rear USB-C port"
@@ -334,27 +356,34 @@ def refusal(status):
 NO_MIDI_PORT = "no Spotykach USB MIDI port — connect it through the rear USB-C port"
 
 
-def enter_transfer_mode_windows(open_session=None, waits=ENTER_REPLY_WAITS):
+def enter_transfer_mode_windows(open_session=None, waits=ENTER_REPLY_WAITS,
+                                port_wait=MIDI_WAIT):
     """The Windows switch: SysEx through winmm, sent twice at most.
 
     Returns 0 once the device said OK, or once its MIDI port went away: the
     device switched and only its reply was lost. The MIDI ports are closed
-    as soon as either happens (see sk_usb_windows.MidiSession).
-    ``open_session`` stands in for MidiSession in the tests.
+    as soon as either happens (see ***.MidiSession). ``open_session`` stands
+    in for MidiSession in the tests. A missing port is retried for
+    ``port_wait`` seconds, because the deck re-enumerates after a transfer.
     """
     if open_session is None:
         def open_session():
             return _windows().MidiSession("spotykach")
-    try:
-        session = open_session()
-    except LookupError:
-        raise DeviceNotFound(NO_MIDI_PORT) from None
-    except OSError as error:
-        if getattr(error, "in_use", False):
-            raise DeviceNotFound(
-                "another program has the Spotykach's MIDI port open: close MIDI "
-                "apps (a DAW, a WAV Builder tab) and send again") from None
-        raise DeviceNotFound(str(error)) from None
+    deadline = time.monotonic() + max(port_wait, 0.0)
+    while True:
+        try:
+            session = open_session()
+            break
+        except LookupError:
+            if time.monotonic() >= deadline:
+                raise DeviceNotFound(NO_MIDI_PORT) from None
+            time.sleep(0.05)
+        except OSError as error:
+            if getattr(error, "in_use", False):
+                raise DeviceNotFound(
+                    "another program has the Spotykach's MIDI port open: close MIDI "
+                    "apps (a DAW, a WAV Builder tab) and send again") from None
+            raise DeviceNotFound(str(error)) from None
     try:
         for wait in waits:
             session.send(SYSEX_ENTER)
