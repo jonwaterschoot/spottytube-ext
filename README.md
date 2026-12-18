@@ -782,7 +782,8 @@ Bound to 127.0.0.1 only. Cross-origin reads are allowed only from
     python3 -m unittest discover -s tests -t . -v       # 572 python tests
     node --test tests/test_selection.mjs \
                 tests/test_speed.mjs \
-                tests/test_widget_wiring.mjs            # 145 widget tests
+                tests/test_widget_wiring.mjs \
+                tests/test_e2e_cdp.mjs                  # 147 node tests
 
 `-t .` matters: without it the modules import top-level and `tests/__init__.py`
 never runs, so the suite reads your real settings file instead of the pinned
@@ -959,6 +960,8 @@ both suites on Ubuntu and on Windows for every push and pull request.
   saved slider. `tests/test_selection.mjs` covers the pair state machine and
   the countdown model (decrement, 5 s danger window, 500 ms flash phase,
   pause/resume freezing and continuing the remaining time).
+  `tests/test_e2e_cdp.mjs` checks that the e2e harness attaches to the
+  extension's own service worker and not to a page's or another extension's.
   `tests/test_widget_wiring.mjs` guards the contract between `content.js`
   and the files it loads: the page-fact layer (`findVideo` preferring the
   video.js tech, then YouTube's element, then any `<video>`; `sourceUrl`
